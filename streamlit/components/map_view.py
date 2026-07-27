@@ -18,6 +18,7 @@ from typing import Optional
 
 import folium
 import geopandas as gpd
+import pandas as pd
 import streamlit as st
 from streamlit_folium import st_folium
 
@@ -33,6 +34,7 @@ from constants import (
 
 ALL_STATUSES = "All"
 _DRILL_OPTIONS = ["State overview", "City", "Superfund site"]
+CITY_NEARBY_RADIUS_MI = 5
 
 
 def _legend_html(status_palette: dict, show_superfund: bool = True) -> str:
@@ -86,6 +88,17 @@ def _sf_style_function(selected_epa_id: Optional[str]):
     return style_function
 
 
+def _geoms_within_radius_metric(
+    center_metric_geom, dc_gdf: gpd.GeoDataFrame, radius_mi: float
+) -> gpd.GeoDataFrame:
+    """Subset ``dc_gdf`` (EPSG:4326) to points within ``radius_mi`` miles of
+    ``center_metric_geom``, which must already be in ``CRS_METRIC``."""
+    buffer    = center_metric_geom.buffer(radius_mi * METERS_PER_MILE)
+    dc_metric = dc_gdf.to_crs(CRS_METRIC)
+    mask      = dc_metric.geometry.intersects(buffer)
+    return dc_gdf.loc[mask]
+
+
 def _dcs_within_radius(
     site_row, dc_gdf: gpd.GeoDataFrame, radius_mi: float
 ) -> gpd.GeoDataFrame:
@@ -93,10 +106,27 @@ def _dcs_within_radius(
     site_metric = (
         gpd.GeoSeries([site_row.geometry], crs=CRS_WGS84).to_crs(CRS_METRIC).iloc[0]
     )
-    buffer    = site_metric.buffer(radius_mi * METERS_PER_MILE)
-    dc_metric = dc_gdf.to_crs(CRS_METRIC)
-    mask      = dc_metric.geometry.intersects(buffer)
-    return dc_gdf.loc[mask]
+    return _geoms_within_radius_metric(site_metric, dc_gdf, radius_mi)
+
+
+def _dcs_near_city(
+    dc_state: gpd.GeoDataFrame, dc_city: gpd.GeoDataFrame, radius_mi: float = 5
+) -> gpd.GeoDataFrame:
+    """
+    Data centers within ``radius_mi`` miles of the city's centroid, excluding
+    any already counted as "in" the city (``dc_city``).
+
+    The city has no boundary polygon in the source data, so the centroid of
+    its own data center points stands in as "the city" for the radius search
+    — the same buffer-and-intersect approach used for Superfund site radii.
+    Search pool is ``dc_state`` (state + status scoped), matching the same
+    convention used for the Superfund-site radius drill-down.
+    """
+    if dc_city.empty:
+        return dc_city.iloc[0:0]
+    centroid_metric = dc_city.to_crs(CRS_METRIC).geometry.union_all().centroid
+    nearby = _geoms_within_radius_metric(centroid_metric, dc_state, radius_mi)
+    return nearby.loc[~nearby.index.isin(dc_city.index)]
 
 
 def _add_sf_layer(
@@ -165,6 +195,73 @@ def _build_national_map(_dc_gdf: gpd.GeoDataFrame, status_choice: str) -> folium
     _add_dc_markers(m, dc_view, radius=6, weight=0.5)
     m.get_root().html.add_child(folium.Element(_legend_html(active_palette, show_superfund=False)))
     return m
+
+
+def _top_sf_sites_by_nearby_dc(sf_scope: gpd.GeoDataFrame, top_n: int = 30) -> None:
+    """
+    Ranked list of Superfund sites (already scoped to a state) by count of
+    nearby data centers within 5 miles. State-scoped counterpart to the
+    national ``sf_site_labels.py`` card grid, using the same precomputed
+    ``dc_count_within_5mi`` column but as a compact list for the sidebar
+    column next to the map.
+    """
+    count_col = "dc_count_within_5mi"
+    st.markdown("**Top Superfund sites by nearby data centers (within 5 mi)**")
+
+    sites = (
+        sf_scope.loc[sf_scope[count_col] > 0, ["SITE_NAME", count_col]]
+        .sort_values(count_col, ascending=False)
+        .head(top_n)
+    )
+    if sites.empty:
+        st.caption("No Superfund sites in this state have a data center within 5 miles.")
+        return
+
+    for rank, (_, row) in enumerate(sites.iterrows(), start=1):
+        st.markdown(f"{rank}. {row['SITE_NAME']} — **{int(row[count_col]):,}**")
+
+
+def _dc_list_near_city(
+    dc_city: gpd.GeoDataFrame,
+    dc_nearby: gpd.GeoDataFrame,
+    city_choice: str,
+    radius_mi: float,
+) -> None:
+    """List of data centers in ``city_choice`` plus any within ``radius_mi``
+    miles of it, for the sidebar column next to the city map."""
+    st.markdown(f"**Data centers in or near {city_choice}**")
+
+    if dc_city.empty and dc_nearby.empty:
+        st.caption(f"No data centers found in {city_choice} or within {radius_mi:g} miles.")
+        return
+
+    if not dc_city.empty:
+        st.caption(f"In {city_choice} ({len(dc_city)})")
+        for _, row in dc_city.sort_values("facility_name").iterrows():
+            st.markdown(f"- {row.get('facility_name', 'Unnamed facility')} — {row.get('dashboard_status', '')}")
+
+    if not dc_nearby.empty:
+        st.caption(f"Within {radius_mi:g} mi of {city_choice} ({len(dc_nearby)})")
+        for _, row in dc_nearby.sort_values("facility_name").iterrows():
+            st.markdown(
+                f"- {row.get('facility_name', 'Unnamed facility')} "
+                f"({row.get('city', '')}, {row.get('state', '')}) — {row.get('dashboard_status', '')}"
+            )
+
+
+def _site_feature_panel(site_row) -> None:
+    """Feature name/description panel for the sidebar column next to the
+    single-site map. ``SITE_FEATURE_NAME`` is the header title,
+    ``SITE_FEATURE_DESCRIPTION`` is the body text."""
+    header = site_row.get("SITE_FEATURE_NAME")
+    text   = site_row.get("SITE_FEATURE_DESCRIPTION")
+
+    st.markdown(f"**{header}**" if header and not pd.isna(header) else f"**{site_row['SITE_NAME']}**")
+
+    if text and not pd.isna(text):
+        st.markdown(text)
+    else:
+        st.caption("No feature description available for this site.")
 
 
 def _fit_bounds(m: folium.Map, frames: list, pad: float = 0.05) -> None:
@@ -296,22 +393,42 @@ def render(sf_gdf: gpd.GeoDataFrame, dc_gdf: gpd.GeoDataFrame) -> None:
             site_gdf = gpd.GeoDataFrame(geometry=[site_row.geometry], crs=CRS_WGS84)
             _fit_bounds(m, [site_gdf, dc_view])
 
-    if granularity == "national":
-        st.caption(
-            f"{len(dc_view):,} data centers ({status_choice}) · "
-            f"{len(sf_gdf):,} Superfund sites nationwide — select a state to see them"
-        )
-    elif granularity == "state":
-        st.caption(
-            f"{state_choice}: {len(sf_scope):,} Superfund sites · "
-            f"{len(dc_view):,} data centers ({status_choice})"
-        )
-    elif granularity == "city":
-        st.caption(f"{city_choice}, {state_choice}: {len(dc_view):,} data centers ({status_choice})")
-    elif granularity == "site":
-        st.caption(
-            f"{len(dc_view):,} data center(s) within {radius_mi:g} mi of "
-            f"**{site_row['SITE_NAME']}** ({state_choice}), status: {status_choice}"
-        )
+    if granularity == "state":
+        map_col, list_col = st.columns([2, 1])
+        with map_col:
+            st.caption(
+                f"{state_choice}: {len(sf_scope):,} Superfund sites · "
+                f"{len(dc_view):,} data centers ({status_choice})"
+            )
+            st_folium(m, width=None, height=650, returned_objects=[])
+        with list_col:
+            _top_sf_sites_by_nearby_dc(sf_scope)
+        return
 
+    if granularity == "city":
+        dc_nearby = _dcs_near_city(dc_state, dc_view, CITY_NEARBY_RADIUS_MI)
+        map_col, list_col = st.columns([2, 1])
+        with map_col:
+            st.caption(f"{city_choice}, {state_choice}: {len(dc_view):,} data centers ({status_choice})")
+            st_folium(m, width=None, height=650, returned_objects=[])
+        with list_col:
+            _dc_list_near_city(dc_view, dc_nearby, city_choice, CITY_NEARBY_RADIUS_MI)
+        return
+
+    if granularity == "site":
+        map_col, list_col = st.columns([2, 1])
+        with map_col:
+            st.caption(
+                f"{len(dc_view):,} data center(s) within {radius_mi:g} mi of "
+                f"**{site_row['SITE_NAME']}** ({state_choice}), status: {status_choice}"
+            )
+            st_folium(m, width=None, height=650, returned_objects=[])
+        with list_col:
+            _site_feature_panel(site_row)
+        return
+
+    st.caption(
+        f"{len(dc_view):,} data centers ({status_choice}) · "
+        f"{len(sf_gdf):,} Superfund sites nationwide — select a state to see them"
+    )
     st_folium(m, width=None, height=650, returned_objects=[])
