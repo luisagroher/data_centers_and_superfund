@@ -20,3 +20,6 @@ locations and Superfund sites.
 # Data structure
 
 data is stored in data/raw and data/clean
+
+# Streamlit
+The dashboard is viewable at https://datacentersandsuperfund-bfsbcvmfexkvzknmhicyjr.streamlit.app/Map_Explorer
