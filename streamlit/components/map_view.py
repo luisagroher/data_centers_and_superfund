@@ -35,8 +35,9 @@ ALL_STATUSES = "All"
 _DRILL_OPTIONS = ["State overview", "City", "Superfund site"]
 
 
-def _legend_html(status_palette: dict) -> str:
-    """Build an HTML legend. Superfund is always shown, so it's not optional here."""
+def _legend_html(status_palette: dict, show_superfund: bool = True) -> str:
+    """Build an HTML legend. ``show_superfund`` should be False wherever the
+    Superfund layer itself isn't drawn (e.g. the national view)."""
     items = [
         f"""
         <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
@@ -46,6 +47,12 @@ def _legend_html(status_palette: dict) -> str:
         </div>"""
         for label, color in status_palette.items()
     ]
+    superfund_row = f"""
+      <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
+        <div style="width:14px;height:14px;
+                    background:{SUPERFUND_COLOR};opacity:0.45;flex-shrink:0;"></div>
+        <span style="font-size:12px;">Superfund site</span>
+      </div>""" if show_superfund else ""
     return f"""
     <div style="
         position: fixed;
@@ -56,11 +63,7 @@ def _legend_html(status_palette: dict) -> str:
         box-shadow: 0 2px 6px rgba(0,0,0,.15);
     ">
       <div style="font-size:13px;font-weight:600;margin-bottom:6px;">Legend</div>
-      <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
-        <div style="width:14px;height:14px;
-                    background:{SUPERFUND_COLOR};opacity:0.45;flex-shrink:0;"></div>
-        <span style="font-size:12px;">Superfund site</span>
-      </div>
+      {superfund_row}
       {''.join(items)}
     </div>"""
 
@@ -94,6 +97,74 @@ def _dcs_within_radius(
     dc_metric = dc_gdf.to_crs(CRS_METRIC)
     mask      = dc_metric.geometry.intersects(buffer)
     return dc_gdf.loc[mask]
+
+
+def _add_sf_layer(
+    m: folium.Map, sf_layer: gpd.GeoDataFrame, selected_epa_id: Optional[str]
+) -> None:
+    """Add a Superfund polygon layer scoped to ``sf_layer`` to ``m``."""
+    folium.GeoJson(
+        sf_layer.__geo_interface__,
+        name="Superfund sites",
+        style_function=_sf_style_function(selected_epa_id),
+        tooltip=folium.GeoJsonTooltip(
+            fields=["SITE_NAME", "STATE_CODE"], aliases=["Site:", "State:"], localize=True,
+        ),
+    ).add_to(m)
+
+
+def _add_dc_markers(
+    m: folium.Map, dc_view: gpd.GeoDataFrame, radius: int, weight: float
+) -> None:
+    """Add one CircleMarker per data center row in ``dc_view`` to ``m``."""
+    for _, row in dc_view.iterrows():
+        if row.geometry is None:
+            continue
+        color = DASHBOARD_STATUS_PALETTE.get(row["dashboard_status"], "#888888")
+        folium.CircleMarker(
+            location=[row.geometry.y, row.geometry.x],
+            radius=radius,
+            color=color,
+            weight=weight,
+            fill=True,
+            fill_color=color,
+            fill_opacity=0.85,
+            tooltip=(
+                f"{row.get('facility_name', '')}<br>"
+                f"{row.get('city', '')}, {row.get('state', '')}<br>"
+                f"{row.get('dashboard_status', '')}"
+            ),
+        ).add_to(m)
+
+
+@st.cache_resource(show_spinner="Building national map…")
+def _build_national_map(_dc_gdf: gpd.GeoDataFrame, status_choice: str) -> folium.Map:
+    """
+    Build the national (all-states) map, cached per ``status_choice``.
+
+    The Superfund polygon layer is intentionally omitted here: at
+    ``zoom_start=4`` individual site boundaries are sub-pixel and invisible
+    anyway, so drawing them only cost ~800k vertices of GeoJSON serialization
+    and Leaflet rendering for no visible benefit. State/city/site views still
+    draw their (much smaller) scoped Superfund layer via ``_add_sf_layer``.
+
+    The leading-underscore param is excluded from Streamlit's cache-key
+    hashing, so the (large) GeoDataFrame is never hashed — only
+    ``status_choice`` is, meaning a repeat visit to an already-seen status
+    filter reuses the cached ``folium.Map`` instead of rebuilding ~1.4k
+    markers from scratch.
+    """
+    if status_choice == ALL_STATUSES:
+        dc_view        = _dc_gdf
+        active_palette = DASHBOARD_STATUS_PALETTE
+    else:
+        dc_view        = _dc_gdf[_dc_gdf["dashboard_status"] == status_choice]
+        active_palette = {status_choice: DASHBOARD_STATUS_PALETTE[status_choice]}
+
+    m = folium.Map(location=[38.5, -96.5], zoom_start=4, tiles="CartoDB positron")
+    _add_dc_markers(m, dc_view, radius=6, weight=0.5)
+    m.get_root().html.add_child(folium.Element(_legend_html(active_palette, show_superfund=False)))
+    return m
 
 
 def _fit_bounds(m: folium.Map, frames: list, pad: float = 0.05) -> None:
@@ -198,57 +269,38 @@ def render(sf_gdf: gpd.GeoDataFrame, dc_gdf: gpd.GeoDataFrame) -> None:
             granularity = "state"
             dc_view = dc_state
 
-    m = folium.Map(location=[38.5, -96.5], zoom_start=4, tiles="CartoDB positron")
+    if granularity == "national":
+        m = _build_national_map(dc_gdf, status_choice)
+        # national: keep the default US-wide view, no fit_bounds needed
+    else:
+        m = folium.Map(location=[38.5, -96.5], zoom_start=4, tiles="CartoDB positron")
+        _add_sf_layer(m, sf_scope, selected_epa_id)
 
-    folium.GeoJson(
-        sf_gdf.__geo_interface__,
-        name="Superfund sites",
-        style_function=_sf_style_function(selected_epa_id),
-        tooltip=folium.GeoJsonTooltip(
-            fields=["SITE_NAME", "STATE_CODE"], aliases=["Site:", "State:"], localize=True,
-        ),
-    ).add_to(m)
+        marker_radius = 10 if granularity in ("city", "site") else 6
+        marker_weight = 1 if granularity in ("city", "site") else 0.5
+        _add_dc_markers(m, dc_view, radius=marker_radius, weight=marker_weight)
 
-    marker_radius = 10 if granularity in ("city", "site") else 6
-    marker_weight = 1 if granularity in ("city", "site") else 0.5
-    for _, row in dc_view.iterrows():
-        if row.geometry is None:
-            continue
-        color = DASHBOARD_STATUS_PALETTE.get(row["dashboard_status"], "#888888")
-        folium.CircleMarker(
-            location=[row.geometry.y, row.geometry.x],
-            radius=marker_radius,
-            color=color,
-            weight=marker_weight,
-            fill=True,
-            fill_color=color,
-            fill_opacity=0.85,
-            tooltip=(
-                f"{row.get('facility_name', '')}<br>"
-                f"{row.get('city', '')}, {row.get('state', '')}<br>"
-                f"{row.get('dashboard_status', '')}"
-            ),
-        ).add_to(m)
+        m.get_root().html.add_child(folium.Element(_legend_html(active_palette)))
 
-    m.get_root().html.add_child(folium.Element(_legend_html(active_palette)))
-
-    if granularity == "state":
-        _fit_bounds(m, [dc_view, sf_scope])
-    elif granularity == "city":
-        sf_city = (
-            sf_scope[sf_scope["CITY_NAME"].astype(str).str.strip().str.lower()
-                     == city_choice.strip().lower()]
-            if "CITY_NAME" in sf_scope.columns else sf_scope.iloc[0:0]
-        )
-        frames = [f for f in [dc_view, sf_city] if len(f) > 0]
-        _fit_bounds(m, frames if frames else [dc_state, sf_scope])
-    elif granularity == "site":
-        site_gdf = gpd.GeoDataFrame(geometry=[site_row.geometry], crs=CRS_WGS84)
-        _fit_bounds(m, [site_gdf, dc_view])
-    # national: keep the default US-wide view
+        if granularity == "state":
+            _fit_bounds(m, [dc_view, sf_scope])
+        elif granularity == "city":
+            sf_city = (
+                sf_scope[sf_scope["CITY_NAME"].astype(str).str.strip().str.lower()
+                         == city_choice.strip().lower()]
+                if "CITY_NAME" in sf_scope.columns else sf_scope.iloc[0:0]
+            )
+            frames = [f for f in [dc_view, sf_city] if len(f) > 0]
+            _fit_bounds(m, frames if frames else [dc_state, sf_scope])
+        elif granularity == "site":
+            site_gdf = gpd.GeoDataFrame(geometry=[site_row.geometry], crs=CRS_WGS84)
+            _fit_bounds(m, [site_gdf, dc_view])
 
     if granularity == "national":
-        st.caption(f"{len(sf_gdf):,} Superfund sites · {len(dc_view):,} data centers ({status_choice})")
+        st.caption(
+            f"{len(dc_view):,} data centers ({status_choice}) · "
+            f"{len(sf_gdf):,} Superfund sites nationwide — select a state to see them"
+        )
     elif granularity == "state":
         st.caption(
             f"{state_choice}: {len(sf_scope):,} Superfund sites · "
