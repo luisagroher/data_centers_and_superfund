@@ -22,4 +22,4 @@ locations and Superfund sites.
 data is stored in data/raw and data/clean
 
 # Streamlit
-The dashboard is viewable at https://datacentersandsuperfund-bfsbcvmfexkvzknmhicyjr.streamlit.app/Map_Explorer
+The dashboard is viewable at https://datacentersandsuperfund-bfsbcvmfexkvzknmhicyjr.streamlit.app/
