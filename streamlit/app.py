@@ -1,26 +1,23 @@
 """
 app.py
 ─────────────────────────────────────────────────────────────────────────────
-Streamlit entrypoint for the Data Centers × Superfund dashboard.
+Streamlit entrypoint for the Data Centers × Superfund project.
 
-Sidebar
-───────
-- View selector  (which component to preview)
-- View-specific controls (e.g. site picker + radius for "Site map")
+This is the landing page. It carries the text-driven introduction / background
+(EO 14318, what Superfund sites are, why build data centers there, the
+transparency gap) and hands off to the two analysis pages:
 
-Main area
-─────────
-- Renders the selected component. This is a temporary gallery layout —
-  components live in ``streamlit/components/`` as independent modules and
-  will be composed into the final dashboard once the team finalizes
-  feedback on the candidate charts.
+    pages/1_Map_Explorer.py   — interactive drill-down map
+    pages/2_The_EO_Effect.py  — pre/post-EO proximity analysis
+
+The developer component gallery that used to be the entrypoint now lives at
+pages/3_Component_Gallery.py.
+
+Source text: streamlit/landing.md
 
 Run (from project root)
 ───────────────────────
     streamlit run streamlit/app.py
-
-Requires the processed GeoPackages under ``data/processed/``.
-If they are missing, run ``dvc pull`` first.
 ─────────────────────────────────────────────────────────────────────────────
 """
 import sys
@@ -33,126 +30,232 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import streamlit as st
 
-from components.cumulative_proposals import render as render_cumulative
-from components.dc_by_status import render as render_dc_by_status
-from components.dc_near_sf_thresholds import render as render_dc_thresholds
-from components.eo_rate_by_region import render as render_eo_rate
-from components.monthly_proposals_near_sf import render as render_monthly_near_sf
-from components.mw_by_state import render as render_mw_by_state
-from components.mw_near_sf import render as render_mw_near_sf
-from components.proposals_over_time import render as render_proposals_over_time
-from components.state_counts import render as render_state_counts
-from components.city_dc_labels import render as render_city_dc_labels
-from components.sf_site_labels import render as render_sf_site_labels
-from components.state_dc_labels import render as render_state_dc_labels
-from components.state_site_map import render as render_site_map
-from components.us_overview_map import render as render_us_overview
-from components.status_summary_header import render as render_status_summary
-from components.top_cities_by_dc import render as render_top_cities
-from components.top_sf_by_nearby_dc import render as render_top_sf
-from components.top_states_by_status import render as render_top_states
-from constants import DEFAULT_RADIUS_MI, DISTANCE_THRESHOLDS_MI
-from data_loader import load_data_centers, load_superfund_sites
-from src.tufte_style import define_plot_style
-
-# ── Page config ──────────────────────────────────────────────
 st.set_page_config(
-    page_title="Data Centers × Superfund",
+    page_title="AI, Data Centers, and Superfund Sites",
     layout="wide",
 )
-define_plot_style()
-st.title("Data Centers × Superfund")
 
-# ── Load data ────────────────────────────────────────────────
-dc_gdf = load_data_centers()
-sf_gdf = load_superfund_sites()
+# ── Header ───────────────────────────────────────────────────
+st.title("AI, Data Centers, and Superfund Sites")
 
-# ── Sidebar: view selector + view-specific controls ──────────
-VIEWS = [
-    "Site map",
-    "State counts",
-    "State DC labels",
-    "US Overview",
-    "DCs by status",
-    "DCs near Superfund",
-    "Top states by status",
-    "Top cities by DC",
-    "City DC labels",
-    "Top SF sites by nearby DCs",
-    "SF site labels",
-    "MW by state",
-    "MW near Superfund",
-    "Proposals over time",
-    "Monthly proposals near SF",
-    "EO rate by region",
-    "Cumulative proposals",
-]
+st.markdown(
+    "The United States has seen hundreds of data centers being proposed across "
+    "the country to meet the tech industry's push for artificial intelligence "
+    "(AI), all while the public grows increasingly concerned, especially "
+    "regarding environmental and health impacts. The Trump administration has "
+    "announced policies to make data center proposals more feasible, including "
+    "making federally owned lands and resources available for large-scale data "
+    "center development. This notably includes thousands of Superfund sites, "
+    "which are contaminated sites where hazardous waste was dumped or "
+    "improperly managed. These often have existing infrastructure that may be "
+    "suitable for redevelopment, such as manufacturing facilities. Developing "
+    "on these already environmentally sensitive sites with legacy contamination "
+    "may cause further environmental and health risks, with little benefit to "
+    "the communities who already live there."
+)
 
-with st.sidebar:
-    st.header("View")
-    view = st.radio("Component", VIEWS, label_visibility="collapsed")
+st.markdown(
+    "To help policymakers and community advocates better understand what the "
+    "risks are, they must first understand *where* AI data centers are being "
+    "proposed on Superfund sites. Our group produced a map and 2-page report to "
+    "address this question."
+)
 
-    if view == "Site map":
-        st.divider()
-        st.header("Select a site")
+# ── Navigation to the analysis pages ─────────────────────────
+st.divider()
+st.subheader("Explore the project")
 
-        states_with_sites = sorted(sf_gdf["STATE_CODE"].dropna().unique().tolist())
-        state = st.selectbox("State", states_with_sites)
+nav_l, nav_r = st.columns(2)
+with nav_l:
+    st.page_link(
+        "pages/1_Map_Explorer.py",
+        label="**Map Explorer**",
+        icon="🗺️",
+    )
+    st.caption(
+        "Explore data centers and Superfund sites nationally, then drill into a "
+        "state, city, or specific Superfund site."
+    )
+with nav_r:
+    st.page_link(
+        "pages/2_The_EO_Effect.py",
+        label="**The EO Effect**",
+        icon="📈",
+    )
+    st.caption(
+        "Did AI data center proposals shift closer to Superfund sites after "
+        "Executive Order 14318 — and if so, when and where?"
+    )
 
-        sites_in_state = (
-            sf_gdf.loc[sf_gdf["STATE_CODE"] == state, ["EPA_ID", "SITE_NAME"]]
-            .sort_values("SITE_NAME")
-        )
+st.divider()
 
-        site_name = st.selectbox(
-            "Superfund site",
-            sites_in_state["SITE_NAME"].tolist(),
-        )
-        site_epa_id = sites_in_state.loc[
-            sites_in_state["SITE_NAME"] == site_name, "EPA_ID"
-        ].iloc[0]
+# ── In this report ───────────────────────────────────────────
+st.markdown(
+    """
+**In this report**
 
-        radius_mi = st.select_slider(
-            "Radius (miles)",
-            options=DISTANCE_THRESHOLDS_MI,
-            value=DEFAULT_RADIUS_MI,
-        )
+- What are Superfund sites?
+- Why are Superfund sites desirable locations for data centers?
+- Why are data centers being proposed on Superfund sites a concern?
+- Where does our map show AI data centers proposed on Superfund sites?
+- What can be done to address these impacts?
+"""
+)
 
-# ── Status summary strip (top of every page) ─────────────────
-render_status_summary(dc_gdf)
+st.markdown(
+    "Our group has compiled additional charts and analyses on our dashboard. A "
+    "longer report can also be found here, which includes more in-depth "
+    "information on the methodology, findings, and links to other advocacy "
+    "resources."
+)
 
-# ── Main area: dispatch to the selected component ────────────
-if view == "US Overview":
-    render_us_overview(sf_gdf, dc_gdf)
-elif view == "Site map":
-    render_site_map(sf_gdf, dc_gdf, site_epa_id, radius_mi=radius_mi)
-elif view == "State counts":
-    render_state_counts(dc_gdf, sf_gdf)
-elif view == "State DC labels":
-    render_state_dc_labels(dc_gdf)
-elif view == "DCs by status":
-    render_dc_by_status(dc_gdf)
-elif view == "DCs near Superfund":
-    render_dc_thresholds(dc_gdf)
-elif view == "Top states by status":
-    render_top_states(dc_gdf)
-elif view == "Top cities by DC":
-    render_top_cities(dc_gdf)
-elif view == "City DC labels":
-    render_city_dc_labels(dc_gdf)
-elif view == "Top SF sites by nearby DCs":
-    render_top_sf(sf_gdf)
-elif view == "SF site labels":
-    render_sf_site_labels(sf_gdf)
-elif view == "MW by state":
-    render_mw_by_state(dc_gdf)
-elif view == "MW near Superfund":
-    render_mw_near_sf(dc_gdf)
-elif view == "Proposals over time":
-    render_proposals_over_time(dc_gdf)
-elif view == "Monthly proposals near SF":
-    render_monthly_near_sf(dc_gdf)
-elif view == "EO rate by region":
-    render_eo_rate(dc_gdf)
-elif view == "Cumulative proposals":
-    render_cumulative(dc_gdf)
+# ── Background: Executive Order 14318 ────────────────────────
+st.header("Background: Executive Order 14318")
+st.markdown("*Accelerating Federal Permitting of Data Center Infrastructure*")
+st.markdown(
+    "As one of multiple orders of the Trump Administration's \"America's AI "
+    "Action Plan\" to strengthen U.S. dominance in the global race for "
+    "artificial intelligence (AI) (Georgia Recorder, 2025), President Donald "
+    "Trump signed Executive Order 14318, *Accelerating Federal Permitting of "
+    "Data Center Infrastructure*, which directed federal agencies to expedite "
+    "permitting processes and make federally owned lands and resources "
+    "available for large-scale data center development. Notably, this includes "
+    "Superfund sites (White House, 2025)."
+)
+
+# ── What are Superfund sites? ────────────────────────────────
+st.header("What are Superfund sites?")
+st.markdown(
+    "Superfund sites are the thousands of contaminated sites throughout the "
+    "United States, where hazardous waste was dumped or improperly managed, "
+    "such as manufacturing facilities, processing plants, landfills, and mining "
+    "sites. After public attention to the health and environmental risks posed "
+    "by these sites was brought to light in the late 1970s, the EPA was "
+    "mandated to clean up the contamination, either by making responsible "
+    "parties remediate the sites or reimbursing the government to clean up the "
+    "sites (EPA, 2026)."
+)
+
+# ── Why are Superfund sites desirable locations for data centers? ──
+st.header("Why are Superfund sites desirable locations for data centers?")
+st.markdown(
+    "The growing demand for data centers has led to interest in repurposing "
+    "previously developed industrial land, including Superfund sites (McKinsey "
+    "Report, 2025). Supporters argue that contaminated industrial properties "
+    "may offer several advantages for data center development."
+)
+st.markdown(
+    "The administration frames this as a \"win-win\", where existing structures "
+    "can be converted at a lower cost and may garner support from communities "
+    "and local governments to redevelop and revitalize the local economy. "
+    "However, the prospect of locating AI infrastructure on contaminated land "
+    "raises important questions about how expedited permitting for these "
+    "projects may affect environmental justice, public health, and community "
+    "participation — all of which we have seen arise for proposed data center "
+    "projects across the nation. Those fighting against these rapid data center "
+    "proposals also question the long-term impacts on local air quality, water "
+    "resources and energy-system capacities."
+)
+
+# ── Why are data centers being proposed on Superfund sites a concern? ──
+st.header("Why are data centers being proposed on Superfund sites a concern?")
+st.markdown(
+    "Despite a policy push to increase AI infrastructure on federal lands, "
+    "there is surprisingly little public information about where data centers "
+    "are being proposed relative to Superfund sites. Our approach seeks to "
+    "address two main concerns regarding the lack of transparency: (1) "
+    "Superfund sites are already an environmental justice concern (and building "
+    "data centers may exacerbate this further) and (2) accelerated permitting "
+    "may further ignore current climate laws and initiatives."
+)
+
+st.subheader("Data centers exacerbate environmental justice concerns")
+st.markdown(
+    "Proposals to build data centers disproportionately affect already "
+    "overburdened areas, raising environmental justice concerns. Research from "
+    "MIT has found that communities located near data centers are "
+    "disproportionately communities of color and often experience "
+    "higher-than-average levels of air pollution (Environmental Data and "
+    "Governance Initiative, 2025). Similarly, the Kapor Foundation has "
+    "documented a pattern in California in which data centers are frequently "
+    "located in areas already burdened by environmental hazards. Data centers "
+    "are often misportrayed as \"clean\" infrastructure, while being able to "
+    "produce harmful air pollutants, including nitrogen oxides, and place "
+    "significant demands on local energy and water systems (Pew Research, "
+    "2025). These findings raise concerns that AI infrastructure may "
+    "increasingly be concentrated in communities that already bear "
+    "disproportionate environmental burdens. Emerging development trends "
+    "suggest this concern extends beyond Superfund sites. For instance, "
+    "developers looking to build data centers in or near active oil and gas "
+    "fields may release more carbon dioxide and pollutants in an area that "
+    "already suffers from poor air quality (Grist, 2026). While redevelopment "
+    "may seemingly offer economic benefits (although research shows jobs "
+    "created are temporary, construction jobs), construction activities can "
+    "disturb previously contained, or legacy, contaminants, potentially "
+    "creating new risks for workers and nearby residents."
+)
+
+st.subheader(
+    "Accelerated permitting may further ignore current climate laws and "
+    "initiatives"
+)
+st.markdown(
+    "The Trump Administration has proposed several regulatory changes intended "
+    "to accelerate construction of AI-related infrastructure. Already, we see "
+    "that the EPA is proposing revisions to the Clean Air Act, so that owners "
+    "or operators of data centers, manufacturing facilities, and energy "
+    "projects can initiate construction on these non-emitting components prior "
+    "to obtaining a preconstruction air permit (Holland & Hart, 2026). "
+    "Traditionally, permitting processes provide regulators with time to assess "
+    "environmental impacts and allow affected communities to review projects "
+    "and submit comments before final decisions are made. Environmental and "
+    "public health advocates worry that expedited permitting could weaken "
+    "opportunities for environmental review and public participation. These "
+    "concerns may be especially significant for projects proposed on or near "
+    "contaminated sites, where environmental risks may already be elevated."
+)
+st.markdown(
+    "Despite issuing guidelines for AI Center–Superfund site redevelopment, "
+    "given the EPA's reduced role in upholding existing environmental "
+    "regulations (EPA, 2026), these siting decisions may continue to "
+    "disproportionately affect already overburdened areas, raising "
+    "environmental justice concerns."
+)
+
+# ── Where on the map? ───────────────────────────────────────
+st.header(
+    "Where on the map are AI data centers being proposed on Superfund sites?"
+)
+st.markdown(
+    "Our map shows that there are **657 proposed data centers** that are also "
+    "located within 1 mile of a Superfund site."
+)
+st.markdown(
+    "See the full national picture, and drill into any state, city, or site, in "
+    "the **Map Explorer**. For the regional breakdown and the pre- vs. post-EO "
+    "shift, see **The EO Effect**."
+)
+map_col, eo_col = st.columns(2)
+with map_col:
+    st.page_link("pages/1_Map_Explorer.py", label="Open Map Explorer", icon="🗺️")
+with eo_col:
+    st.page_link("pages/2_The_EO_Effect.py", label="Open The EO Effect", icon="📈")
+
+# ── What can be done? ──────────────────────────────────────
+st.header("What can be done to address these impacts?")
+st.markdown(
+    "**State-level moratoriums.** To ensure adequate time for a full review, a "
+    "growing number of states and local governments are considering temporary "
+    "pauses or moratoriums on certain data center projects to allow time for "
+    "comprehensive review of environmental, water, energy, and land-use impacts "
+    "before approving additional facilities. New York recently became the first "
+    "state to pass a data center moratorium, which would ban any development of "
+    "data centers. Texas also implemented a state-wide pause on approvals for "
+    "new large-scale data center projects."
+)
+st.markdown(
+    "At the local level, Dryden, NY has become the first town in New York to "
+    "ban data centers and cryptomining (Ithaca Times, 2026). Monterey Park, "
+    "California became the first city in the United States to vote to "
+    "permanently ban data centers."
+)
