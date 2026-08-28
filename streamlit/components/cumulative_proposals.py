@@ -7,25 +7,18 @@ status (or a single line when a specific status is chosen).
 
 The radius slider controls which ``near_sf_*mi`` flag column defines
 "nearby" — ``"5+"`` is the complement of ``near_sf_5mi`` (farther than 5
-miles from any Superfund site). The EO cutoff is annotated near the
-bottom so it doesn't overlap the upper-left legend.
+miles from any Superfund site).
+
+Altair / ``st.altair_chart`` — inherits the app theme.
 ─────────────────────────────────────────────────────────────────────────────
 """
-import matplotlib.pyplot as plt
+import altair as alt
 import streamlit as st
 
-from components._ts_helpers import draw_eo_line, shade_pre_post
-from constants import DASHBOARD_STATUS_PALETTE, DEFAULT_RADIUS_MI, DISTANCE_THRESHOLDS_MI
+from constants import DEFAULT_RADIUS_MI, DISTANCE_THRESHOLDS_MI, NEAR_SF_COL
+from viz import STATUS_COLORS, configure_altair, eo_rule, scale_for
 
 ALL_STATUSES = "All"
-
-_THRESHOLD_COL = {
-    0.5: "near_sf_0_5mi",
-    1:   "near_sf_1mi",
-    3:   "near_sf_3mi",
-    5:   "near_sf_5mi",
-}
-
 _RADIUS_OPTIONS = [*DISTANCE_THRESHOLDS_MI, "5+"]
 
 
@@ -33,7 +26,7 @@ def _near_sf_mask(dc, radius_mi):
     """Boolean mask for rows within (or, for ``"5+"``, beyond) the radius."""
     if radius_mi == "5+":
         return dc["near_sf_5mi"] == 0
-    return dc[_THRESHOLD_COL[radius_mi]] == 1
+    return dc[NEAR_SF_COL[radius_mi]] == 1
 
 
 def _radius_label(radius_mi) -> str:
@@ -43,8 +36,6 @@ def _radius_label(radius_mi) -> str:
 
 
 def _radius_phrase(radius_mi) -> str:
-    """Preposition-aware phrase for chart titles, e.g. 'Within 1 Mile of' vs
-    'More Than 5 Miles from'."""
     if radius_mi == "5+":
         return "More Than 5 Miles from"
     return f"Within {_radius_label(radius_mi)} of"
@@ -66,17 +57,15 @@ def render(dc_gdf) -> None:
     None
         Writes the chart directly into the current Streamlit page.
     """
+    configure_altair()
+
     radius_mi = st.select_slider(
-        "Radius (miles)",
-        options=_RADIUS_OPTIONS,
-        value=DEFAULT_RADIUS_MI,
+        "Radius (miles)", options=_RADIUS_OPTIONS, value=DEFAULT_RADIUS_MI,
         key="cumulative_proposals_radius",
     )
-    status_options = [ALL_STATUSES] + list(DASHBOARD_STATUS_PALETTE.keys())
+    status_options = [ALL_STATUSES] + list(STATUS_COLORS.keys())
     status = st.radio(
-        "Status",
-        status_options,
-        horizontal=True,
+        "Status", status_options, horizontal=True,
         key="cumulative_proposals_status",
     )
 
@@ -85,50 +74,49 @@ def render(dc_gdf) -> None:
     if status != ALL_STATUSES:
         dc = dc[dc["dashboard_status"] == status]
 
-    cumulative = (
-        dc.groupby([dc["date_created"].dt.to_period("M"), "dashboard_status"])
-        .size()
-        .unstack(fill_value=0)
-    )
-    ordered_cols = [c for c in DASHBOARD_STATUS_PALETTE.keys() if c in cumulative.columns]
-    cumulative = cumulative[ordered_cols].cumsum()
-    cumulative.index = cumulative.index.to_timestamp()
-
     dist_label = _radius_label(radius_mi)
-
-    if cumulative.empty:
+    if dc.empty:
         st.info(
             f"No data centers within {dist_label} of a Superfund site "
             f"for status: {status}."
         )
         return
 
-    fig, ax = plt.subplots(figsize=(14, 5))
+    dc["month"] = dc["date_created"].dt.to_period("M").dt.to_timestamp()
+    monthly = (
+        dc.groupby(["month", "dashboard_status"]).size()
+        .reset_index(name="count")
+    )
+    monthly = monthly.sort_values("month")
+    monthly["cumulative"] = (
+        monthly.groupby("dashboard_status")["count"].cumsum()
+    )
 
-    for col in cumulative.columns:
-        ax.plot(
-            cumulative.index,
-            cumulative[col],
-            label=col,
-            color=DASHBOARD_STATUS_PALETTE[col],
-            linewidth=2,
-            alpha=0.85,
-        )
+    status_domain = [s for s in STATUS_COLORS if s in set(monthly["dashboard_status"])]
 
-    draw_eo_line(ax, annotation_va="bottom")
-    shade_pre_post(ax, cumulative.index.min(), cumulative.index.max())
+    lines = alt.Chart(monthly).mark_line(point=False, strokeWidth=2).encode(
+        x=alt.X("yearmonth(month):T", title="Month"),
+        y=alt.Y("cumulative:Q", title="Cumulative count"),
+        color=alt.Color(
+            "dashboard_status:N", sort=status_domain, title="Status",
+            scale=scale_for({s: STATUS_COLORS[s] for s in status_domain}),
+            legend=None if status != ALL_STATUSES
+            else alt.Legend(orient="top-left", title=None),
+        ),
+        tooltip=[
+            alt.Tooltip("yearmonth(month):T", title="Month"),
+            alt.Tooltip("dashboard_status:N", title="Status"),
+            alt.Tooltip("cumulative:Q", title="Cumulative", format=","),
+        ],
+    )
 
     phrase = _radius_phrase(radius_mi)
     title = (
-        f"Cumulative Data Center Proposals {phrase} a Superfund Site"
+        f"Cumulative data center proposals {phrase.lower()} a Superfund site"
         if status == ALL_STATUSES
-        else f"Cumulative {status} Data Centers {phrase} a Superfund Site"
+        else f"Cumulative {status.lower()} data centers {phrase.lower()} a Superfund site"
     )
-    ax.set_title(title, fontsize=14, pad=12)
-    ax.set_xlabel("Month")
-    ax.set_ylabel("Cumulative Count")
-    ax.legend(loc="upper left", fontsize=9)
 
-    plt.setp(ax.get_xticklabels(), rotation=45, ha="right")
-    fig.tight_layout()
-    st.pyplot(fig)
+    st.altair_chart(
+        (lines + eo_rule()).properties(width="container", height=340, title=title)
+    )

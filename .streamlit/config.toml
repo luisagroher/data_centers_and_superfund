@@ -1,0 +1,50 @@
+# ---------------------------------------------------------------------------
+# Streamlit theme — "Data Centers × Superfund"
+#
+# Warm-paper editorial palette: near-monochrome ink on off-white, a muted
+# forest-green UI accent, and earthy data colours — terracotta carries "the
+# post-EO finding", ochre carries the Superfund / contamination dimension.
+#
+# The chart* keys below set the default colour scheme for st.altair_chart /
+# st.vega_lite_chart / st.plotly_chart, so the hero charts inherit the
+# palette automatically. The matplotlib components are themed separately in
+# src/tufte_style.py — keep the two in sync by eye.
+# ---------------------------------------------------------------------------
+[theme]
+base = "light"
+
+backgroundColor               = "#FDFBF7"
+secondaryBackgroundColor      = "#F1ECE1"
+textColor                     = "#2A2724"
+primaryColor                  = "#4A6C53"
+linkColor                     = "#3F6B54"
+borderColor                   = "#E4DCCC"
+dataframeHeaderBackgroundColor = "#F1ECE1"
+
+baseRadius       = "0.375rem"
+showWidgetBorder = true
+
+# Categorical series — harmonised earthy set (moss, terracotta, ochre,
+# slate, plum, stone). Applied in order; cycles if there are more series.
+chartCategoricalColors = [
+  "#4A6C53",
+  "#B25E3F",
+  "#C89B3C",
+  "#5E7E92",
+  "#8E7A9B",
+  "#8C8378",
+]
+
+# Sequential — pale cream to deep umber, for "closer / more concentrated"
+# (distance thresholds, magnitude). Must be exactly ten colours.
+chartSequentialColors = [
+  "#FBF4E2", "#F4E7C6", "#EAD6A6", "#DCC07E", "#CAA758",
+  "#B38B3B", "#986F2A", "#7C5822", "#5F421B", "#402C12",
+]
+
+# Diverging — slate-blue (pre-EO / negative) through neutral to terracotta
+# (post-EO / positive). Must be exactly ten colours.
+chartDivergingColors = [
+  "#32505F", "#4C6B7B", "#6C8A99", "#9DB4BF", "#CFDBE0",
+  "#EEDDCE", "#DAAE8E", "#C4855F", "#A5623E", "#7B3C22",
+]

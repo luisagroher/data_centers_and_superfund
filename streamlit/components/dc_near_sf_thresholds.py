@@ -3,13 +3,18 @@ dc_near_sf_thresholds.py
 ─────────────────────────────────────────────────────────────────────────────
 Component 2a — Number of data centers within 0.5, 1, 3, 5 miles of any
 Superfund site. Mirrors Dashboard notebook (04) Component 2a.
+
+Altair / ``st.altair_chart`` — inherits the app theme; supporting-context
+counterpart to the pre/post *rate* chart in
+``proximity_rate_by_threshold.py``.
 ─────────────────────────────────────────────────────────────────────────────
 """
-import matplotlib.pyplot as plt
+import altair as alt
+import pandas as pd
 import streamlit as st
 
-from constants import DISTANCE_THRESHOLDS_MI
-from src.tufte_style import COLORS
+from constants import DISTANCE_THRESHOLDS_MI, NEAR_SF_COL
+from viz import INK, MOSS, configure_altair
 
 
 def render(dc_gdf) -> None:
@@ -19,40 +24,41 @@ def render(dc_gdf) -> None:
     Parameters
     ----------
     dc_gdf : geopandas.GeoDataFrame
-        Data center points. Must contain ``near_sf_{X}mi`` binary columns
-        for each threshold in ``DISTANCE_THRESHOLDS_MI`` (e.g.
-        ``near_sf_0_5mi``, ``near_sf_1mi``, …).
+        Data center points. Must contain the ``near_sf_*mi`` binary flag
+        columns for every threshold in ``DISTANCE_THRESHOLDS_MI``.
 
     Returns
     -------
     None
         Writes the chart directly into the current Streamlit page.
     """
-    threshold_cols = [
-        f"near_sf_{str(t).replace('.', '_')}mi"
-        for t in DISTANCE_THRESHOLDS_MI
-    ]
-    labels = [
-        f"{t} mile{'s' if t > 1 else ''}"
-        for t in DISTANCE_THRESHOLDS_MI
-    ]
-    counts = [int(dc_gdf[col].sum()) for col in threshold_cols]
+    configure_altair()
 
-    fig, ax = plt.subplots(figsize=(8, 5))
-    ax.bar(
-        labels,
-        counts,
-        color=COLORS["proposed"],
-        alpha=0.85,
-        edgecolor="white",
-        width=0.5,
-    )
-    ax.set_title(
-        "Data Centers Within X Miles of a Superfund Site",
-        fontsize=14, pad=12,
-    )
-    ax.set_xlabel("Distance Threshold")
-    ax.set_ylabel("Number of Data Centers")
+    order = [f"{t:g} mi" for t in DISTANCE_THRESHOLDS_MI]
+    df = pd.DataFrame([
+        {"threshold": f"{t:g} mi", "count": int(dc_gdf[NEAR_SF_COL[t]].sum())}
+        for t in DISTANCE_THRESHOLDS_MI
+    ])
 
-    fig.tight_layout()
-    st.pyplot(fig)
+    x = alt.X("threshold:N", sort=order,
+              title="Distance to nearest Superfund site",
+              axis=alt.Axis(labelAngle=0))
+
+    bars = alt.Chart(df).mark_bar(color=MOSS).encode(
+        x=x,
+        y=alt.Y("count:Q", title="Data centers"),
+        tooltip=[
+            alt.Tooltip("threshold:N", title="Within"),
+            alt.Tooltip("count:Q", title="Data centers", format=","),
+        ],
+    )
+    labels = alt.Chart(df).mark_text(dy=-4, fontSize=10, color=INK).encode(
+        x=x, y="count:Q", text=alt.Text("count:Q", format=","),
+    )
+
+    st.altair_chart(
+        (bars + labels).properties(
+            width="container", height=300,
+            title="Data centers within X miles of a Superfund site",
+        )
+    )

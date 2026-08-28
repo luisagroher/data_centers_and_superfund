@@ -2,95 +2,80 @@
 mw_near_sf.py
 ─────────────────────────────────────────────────────────────────────────────
 Component 6 — Total MW capacity of data centers within 1 mile of each
-Superfund site, grouped by ``nearest_sf_name``.
+Superfund site, grouped by ``nearest_sf_name``. A proxy for the power and
+cooling-water load each site would take on.
 
-When status is ``"All"``, all statuses contribute (single-color bars).
-When a specific status is selected, only that slice is shown, colored
-from ``DASHBOARD_STATUS_PALETTE``. Only DCs with ``near_sf_1mi == 1`` and
-non-null ``mw`` are included.
+``"All"`` sums every status; a specific status shows only that slice.
+Only DCs with ``near_sf_1mi == 1`` and non-null ``mw`` are included.
 
-Note
-────
-Distance threshold is hardcoded to 1 mile to match the notebook. Could be
-parameterized later if reviewers want it user-toggleable.
+Altair / ``st.altair_chart`` — inherits the app theme.
 ─────────────────────────────────────────────────────────────────────────────
 """
 from typing import Optional
 
-import matplotlib.pyplot as plt
+import altair as alt
 import streamlit as st
 
-from constants import DASHBOARD_STATUS_PALETTE
-from src.tufte_style import COLORS
+from viz import MOSS, STATUS_COLORS, configure_altair
 
 ALL_STATUSES = "All"
 
 
-def render(dc_gdf, status: Optional[str] = None) -> None:
+def render(dc_gdf, status: Optional[str] = None, top_n: int = 20) -> None:
     """
-    Render a horizontal bar chart of total MW per Superfund site, for
-    data centers within 1 mile of that site.
+    Render a horizontal bar chart of total MW per Superfund site, for data
+    centers within 1 mile of that site.
 
     Parameters
     ----------
     dc_gdf : geopandas.GeoDataFrame
         Data center points. Must contain ``near_sf_1mi``, ``mw``,
-        ``nearest_sf_name``, and ``dashboard_status`` columns.
+        ``nearest_sf_name`` and ``dashboard_status``.
     status : str, optional
-        Filter status. ``"All"`` includes all statuses; any individual
-        status in ``DASHBOARD_STATUS_PALETTE`` shows only that slice.
-        If ``None``, an interactive radio selector is shown.
+        ``"All"`` or a single ``dashboard_status``. ``None`` shows a radio.
+    top_n : int, default 20
+        Number of top sites to display.
 
     Returns
     -------
     None
         Writes the chart directly into the current Streamlit page.
     """
-    status_options = [ALL_STATUSES] + list(DASHBOARD_STATUS_PALETTE.keys())
+    configure_altair()
 
     if status is None:
         status = st.radio(
-            "Status",
-            status_options,
-            horizontal=True,
-            key="mw_near_sf",
+            "Status", [ALL_STATUSES] + list(STATUS_COLORS.keys()),
+            horizontal=True, key="mw_near_sf",
         )
 
     mask = (dc_gdf["near_sf_1mi"] == 1) & (dc_gdf["mw"].notnull())
     if status != ALL_STATUSES:
-        mask &= (dc_gdf["dashboard_status"] == status)
+        mask &= dc_gdf["dashboard_status"] == status
 
-    near_sf_mw = (
-        dc_gdf.loc[mask]
-        .groupby("nearest_sf_name")["mw"]
-        .sum()
-        .sort_values(ascending=True)
+    mw = (
+        dc_gdf.loc[mask].groupby("nearest_sf_name", as_index=False)["mw"].sum()
+        .sort_values("mw", ascending=False).head(top_n)
     )
-
-    if near_sf_mw.empty:
+    if mw.empty:
         st.info(
-            f"No data centers within 1 mile of a Superfund site "
-            f"for status: {status}"
+            f"No data centers within 1 mile of a Superfund site for status: {status}"
         )
         return
 
-    color = (
-        DASHBOARD_STATUS_PALETTE[status]
-        if status != ALL_STATUSES
-        else COLORS["proposed"]
+    color = STATUS_COLORS[status] if status != ALL_STATUSES else MOSS
+
+    chart = alt.Chart(mw).mark_bar(color=color).encode(
+        y=alt.Y("nearest_sf_name:N", title=None, sort="-x"),
+        x=alt.X("mw:Q", title="Total MW capacity"),
+        tooltip=[
+            alt.Tooltip("nearest_sf_name:N", title="Superfund site"),
+            alt.Tooltip("mw:Q", title="Total MW", format=",.0f"),
+        ],
+    ).properties(
+        width="container",
+        height=max(300, 26 * len(mw)),
+        title="Total MW of data centers within 1 mile of Superfund sites",
     )
 
-    fig, ax = plt.subplots(figsize=(8, 8))
-    ax.barh(
-        near_sf_mw.index, near_sf_mw.values,
-        color=color, alpha=0.85, edgecolor="white",
-    )
-
-    ax.set_title(
-        "Total MW of Data Centers Within 1 Mile of Superfund Sites",
-        fontsize=13, pad=12,
-    )
-    ax.set_xlabel("Total MW Capacity")
-    ax.set_ylabel("")
-    fig.tight_layout()
-    st.pyplot(fig)
+    st.altair_chart(chart)

@@ -8,34 +8,30 @@ per-region multiplier annotation. The full rate table is rendered beneath
 the chart.
 
 The radius slider controls which ``near_sf_*mi`` flag column defines
-"nearby" — ``"5+"`` is the complement of ``near_sf_5mi`` (farther than 5
-miles from any Superfund site).
+"nearby" — ``"5+"`` is the complement of ``near_sf_5mi``.
+
+Altair / ``st.altair_chart`` — inherits the app theme.
 ─────────────────────────────────────────────────────────────────────────────
 """
-import matplotlib.pyplot as plt
-import numpy as np
+import altair as alt
 import pandas as pd
 import streamlit as st
 
-from constants import DASHBOARD_STATUS_PALETTE, DEFAULT_RADIUS_MI, DISTANCE_THRESHOLDS_MI, EO_DATE
-from src.tufte_style import COLORS
+from constants import DEFAULT_RADIUS_MI, DISTANCE_THRESHOLDS_MI, EO_DATE, NEAR_SF_COL
+from viz import EO_COLORS, POST_EO, configure_altair, scale_for
 
 ALL_STATUSES = "All"
-
-_THRESHOLD_COL = {
-    0.5: "near_sf_0_5mi",
-    1:   "near_sf_1mi",
-    3:   "near_sf_3mi",
-    5:   "near_sf_5mi",
-}
 _RADIUS_OPTIONS = [*DISTANCE_THRESHOLDS_MI, "5+"]
+_STATUS_OPTIONS = [
+    ALL_STATUSES, "Proposed", "Under Construction", "Operational",
+    "Expanding", "Inactive",
+]
 
 
 def _near_sf_mask(dc, radius_mi):
-    """Boolean mask for rows within (or, for ``"5+"``, beyond) the radius."""
     if radius_mi == "5+":
         return dc["near_sf_5mi"] == 0
-    return dc[_THRESHOLD_COL[radius_mi]] == 1
+    return dc[NEAR_SF_COL[radius_mi]] == 1
 
 
 def _radius_label(radius_mi) -> str:
@@ -45,8 +41,6 @@ def _radius_label(radius_mi) -> str:
 
 
 def _radius_phrase(radius_mi) -> str:
-    """Preposition-aware phrase for chart titles, e.g. 'Within 1 Mile of' vs
-    'More Than 5 Miles from'."""
     if radius_mi == "5+":
         return "More Than 5 Miles from"
     return f"Within {_radius_label(radius_mi)} of"
@@ -70,17 +64,14 @@ def render(dc_gdf) -> None:
     None
         Writes the chart and table directly into the current Streamlit page.
     """
+    configure_altair()
+
     radius_mi = st.select_slider(
-        "Radius (miles)",
-        options=_RADIUS_OPTIONS,
-        value=DEFAULT_RADIUS_MI,
+        "Radius (miles)", options=_RADIUS_OPTIONS, value=DEFAULT_RADIUS_MI,
         key="eo_rate_by_region_radius",
     )
-    status_options = [ALL_STATUSES] + list(DASHBOARD_STATUS_PALETTE.keys())
     status = st.radio(
-        "Status",
-        status_options,
-        horizontal=True,
+        "Status", _STATUS_OPTIONS, horizontal=True,
         key="eo_rate_by_region_status",
     )
 
@@ -90,7 +81,6 @@ def render(dc_gdf) -> None:
         dc = dc[dc["dashboard_status"] == status]
 
     dist_label = _radius_label(radius_mi)
-
     if dc.empty:
         st.info(
             f"No data centers within {dist_label} of a Superfund site "
@@ -98,95 +88,75 @@ def render(dc_gdf) -> None:
         )
         return
 
-    pre_eo_days  = max((EO_DATE - dc["date_created"].min()).days, 1)
-    post_eo_days = max((dc["date_created"].max() - EO_DATE).days, 1)
+    pre_days = max((EO_DATE - dc["date_created"].min()).days, 1)
+    post_days = max((dc["date_created"].max() - EO_DATE).days, 1)
 
-    region_rates = (
-        dc.groupby("census_region")
-        .apply(lambda x: pd.Series({
-            "Pre-EO":  (x["date_created"] < EO_DATE).sum()  / pre_eo_days,
-            "Post-EO": (x["date_created"] >= EO_DATE).sum() / post_eo_days,
-        }))
-        .sort_values("Post-EO", ascending=False)
+    grp = dc.groupby("census_region")["date_created"]
+    rates = pd.DataFrame({
+        "Pre-EO Count": grp.apply(lambda s: int((s < EO_DATE).sum())),
+        "Post-EO Count": grp.apply(lambda s: int((s >= EO_DATE).sum())),
+    })
+    rates["Pre-EO"] = rates["Pre-EO Count"] / pre_days
+    rates["Post-EO"] = rates["Post-EO Count"] / post_days
+    rates = rates.sort_values("Post-EO", ascending=False)
+
+    long = (
+        rates.reset_index()
+        .melt(id_vars="census_region", value_vars=["Pre-EO", "Post-EO"],
+              var_name="period", value_name="rate")
+    )
+    region_order = rates.index.tolist()
+
+    x = alt.X("census_region:N", sort=region_order, title="Census region",
+              axis=alt.Axis(labelAngle=0))
+    bars = alt.Chart(long).mark_bar().encode(
+        x=x,
+        xOffset=alt.XOffset("period:N", sort=["Pre-EO", "Post-EO"]),
+        y=alt.Y("rate:Q", title="Proposals per day"),
+        color=alt.Color("period:N", sort=["Pre-EO", "Post-EO"],
+                        scale=scale_for(EO_COLORS),
+                        legend=alt.Legend(orient="top-right", title=None)),
+        tooltip=[
+            alt.Tooltip("census_region:N", title="Region"),
+            alt.Tooltip("period:N", title="Period"),
+            alt.Tooltip("rate:Q", title="Proposals/day", format=".3f"),
+        ],
     )
 
-    fig, ax = plt.subplots(figsize=(10, 6))
-    x     = np.arange(len(region_rates))
-    width = 0.35
-
-    bars_pre = ax.bar(
-        x - width / 2, region_rates["Pre-EO"], width,
-        label="Pre-EO", color=COLORS["pre_eo"], alpha=0.85, edgecolor="none",
+    mult = rates.reset_index()[["census_region", "Pre-EO", "Post-EO"]].copy()
+    mult["y"] = mult[["Pre-EO", "Post-EO"]].max(axis=1)
+    mult["label"] = mult.apply(
+        lambda r: f"{r['Post-EO'] / r['Pre-EO']:.1f}×" if r["Pre-EO"] > 0 else "",
+        axis=1,
     )
-    bars_post = ax.bar(
-        x + width / 2, region_rates["Post-EO"], width,
-        label="Post-EO", color=COLORS["post_eo"], alpha=0.85, edgecolor="none",
-    )
+    mult_labels = alt.Chart(mult).mark_text(
+        dy=-8, fontSize=11, fontWeight="bold", color=POST_EO,
+    ).encode(x=x, y="y:Q", text="label:N")
 
-    for bar in [*bars_pre, *bars_post]:
-        ax.text(
-            bar.get_x() + bar.get_width() / 2,
-            bar.get_height() + 0.002,
-            f"{bar.get_height():.2f}",
-            ha="center", fontsize=8,
+    phrase = _radius_phrase(radius_mi).lower()
+    prefix = "Data center" if status == ALL_STATUSES else status
+    st.altair_chart(
+        (bars + mult_labels).properties(
+            width="container", height=340,
+            title=f"{prefix} proposal rate pre vs post EO by region, {phrase} a Superfund site",
         )
-
-    for i, region in enumerate(region_rates.index):
-        pre  = region_rates.loc[region, "Pre-EO"]
-        post = region_rates.loc[region, "Post-EO"]
-        if pre > 0:
-            ax.text(
-                i, max(pre, post) + 0.015,
-                f"{post / pre:.1f}x",
-                ha="center", fontsize=9,
-                color=COLORS["highlight"], fontweight="bold",
-            )
-
-    phrase = _radius_phrase(radius_mi)
-    title = (
-        f"Data Center Rate Pre vs Post EO by Region\n{phrase} a Superfund Site (per day)"
-        if status == ALL_STATUSES
-        else f"{status} Data Center Rate Pre vs Post EO by Region\n{phrase} a Superfund Site (per day)"
     )
-    ax.set_title(title, fontsize=13, pad=12)
-    ax.set_xlabel("Census Region")
-    ax.set_ylabel("Proposals per Day")
-    ax.set_xticks(x)
-    ax.set_xticklabels(region_rates.index)
-    ax.legend(loc="upper right")
 
-    plt.setp(ax.get_xticklabels(), rotation=45, ha="right")
-    fig.tight_layout()
-    st.pyplot(fig)
-
-    rate_table = (
-        dc.groupby("census_region")
-        .apply(lambda x: pd.Series({
-            "Pre-EO Count"    : int((x["date_created"] < EO_DATE).sum()),
-            "Post-EO Count"   : int((x["date_created"] >= EO_DATE).sum()),
-            "Pre-EO Rate/Day" : (x["date_created"] < EO_DATE).sum()  / pre_eo_days,
-            "Post-EO Rate/Day": (x["date_created"] >= EO_DATE).sum() / post_eo_days,
-        }))
+    table = rates[["Pre-EO Count", "Post-EO Count", "Pre-EO", "Post-EO"]].rename(
+        columns={"Pre-EO": "Pre-EO Rate/Day", "Post-EO": "Post-EO Rate/Day"}
     )
-    rate_table["Multiplier"] = (
-        rate_table["Post-EO Rate/Day"] / rate_table["Pre-EO Rate/Day"]
+    table["Multiplier"] = (
+        table["Post-EO Rate/Day"] / table["Pre-EO Rate/Day"]
     ).round(1)
-
-    total_pre  = int(rate_table["Pre-EO Count"].sum())
-    total_post = int(rate_table["Post-EO Count"].sum())
-    total = pd.Series({
-        "Pre-EO Count"    : total_pre,
-        "Post-EO Count"   : total_post,
-        "Pre-EO Rate/Day" : total_pre  / pre_eo_days,
-        "Post-EO Rate/Day": total_post / post_eo_days,
-        "Multiplier"      : round(
-            (total_post / post_eo_days) / (total_pre / pre_eo_days), 1
-        ) if total_pre > 0 else float("nan"),
-    }, name="Total")
-
-    rate_table = pd.concat([rate_table, total.to_frame().T])
-    rate_table["Pre-EO Rate/Day"]  = rate_table["Pre-EO Rate/Day"].round(3)
-    rate_table["Post-EO Rate/Day"] = rate_table["Post-EO Rate/Day"].round(3)
+    total_pre = int(table["Pre-EO Count"].sum())
+    total_post = int(table["Post-EO Count"].sum())
+    table.loc["Total"] = [
+        total_pre, total_post, total_pre / pre_days, total_post / post_days,
+        round((total_post / post_days) / (total_pre / pre_days), 1)
+        if total_pre > 0 else float("nan"),
+    ]
+    table["Pre-EO Rate/Day"] = table["Pre-EO Rate/Day"].round(3)
+    table["Post-EO Rate/Day"] = table["Post-EO Rate/Day"].round(3)
 
     st.subheader("Rate table")
-    st.dataframe(rate_table, use_container_width=True)
+    st.dataframe(table, width="stretch")

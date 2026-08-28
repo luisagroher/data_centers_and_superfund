@@ -5,13 +5,15 @@ Streamlit entrypoint for the Data Centers × Superfund project.
 
 This is the landing page. It carries the text-driven introduction / background
 (EO 14318, what Superfund sites are, why build data centers there, the
-transparency gap) and hands off to the two analysis pages:
+transparency gap) and hands off to the analysis pages:
 
-    pages/1_Map_Explorer.py   — interactive drill-down map
-    pages/2_The_EO_Effect.py  — pre/post-EO proximity analysis
+    pages/1_Map_Explorer.py    — interactive drill-down map
+    pages/2_Data_Center_and_Superfund_Sites_-_the_Executive_Order.py       — scale + speed of the buildout, EO as inflection
+    pages/3_The_Executive_Order.py   — did proposals shift toward contamination, and when
+    pages/4_Regional_Effects.py  — regional / state / site concentration + responses
 
 The developer component gallery that used to be the entrypoint now lives at
-pages/3_Component_Gallery.py.
+pages/5_Component_Gallery.py.
 
 Source text: streamlit/landing.md
 
@@ -65,26 +67,35 @@ st.markdown(
 st.divider()
 st.subheader("Explore the project")
 
-nav_l, nav_r = st.columns(2)
-with nav_l:
-    st.page_link(
-        "pages/1_Map_Explorer.py",
-        label="**Map Explorer**",
-        icon="🗺️",
-    )
+st.page_link(
+    "pages/1_Map_Explorer.py",
+    label="**Map Explorer**",
+    icon="🗺️",
+)
+st.caption(
+    "Explore data centers and Superfund sites nationally, then drill into a "
+    "state, city, or specific Superfund site."
+)
+
+st.markdown("**The story, in three parts:**")
+story_a, story_b, story_c = st.columns(3)
+with story_a:
+    st.page_link("pages/2_Data_Center_and_Superfund_Sites_-_the_Executive_Order.py", label="**1 · Data Center and Superfund Sites - the Executive Order**", icon="📊")
     st.caption(
-        "Explore data centers and Superfund sites nationally, then drill into a "
-        "state, city, or specific Superfund site."
+        "How big and how fast the AI data center buildout is, and the EO as "
+        "the turning point."
     )
-with nav_r:
-    st.page_link(
-        "pages/2_The_EO_Effect.py",
-        label="**The EO Effect**",
-        icon="📈",
-    )
+with story_b:
+    st.page_link("pages/3_The_Executive_Order.py", label="**2 · The Executive Order**", icon="📈")
     st.caption(
-        "Did AI data center proposals shift closer to Superfund sites after "
-        "Executive Order 14318 — and if so, when and where?"
+        "Did proposals move closer to contaminated land after Executive Order "
+        "14318 — and when?"
+    )
+with story_c:
+    st.page_link("pages/4_Regional_Effects.py", label="**3 · Regional Effects**", icon="📍")
+    st.caption(
+        "Which regions, states, and specific Superfund sites the shift "
+        "concentrates in."
     )
 
 st.divider()
@@ -232,14 +243,16 @@ st.markdown(
 )
 st.markdown(
     "See the full national picture, and drill into any state, city, or site, in "
-    "the **Map Explorer**. For the regional breakdown and the pre- vs. post-EO "
-    "shift, see **The EO Effect**."
+    "the **Map Explorer**. For the pre- vs. post-EO shift see **The Executive Order**, "
+    "and for the regional and state breakdown see **Regional Effects**."
 )
-map_col, eo_col = st.columns(2)
+map_col, eo_col, land_col = st.columns(3)
 with map_col:
     st.page_link("pages/1_Map_Explorer.py", label="Open Map Explorer", icon="🗺️")
 with eo_col:
-    st.page_link("pages/2_The_EO_Effect.py", label="Open The EO Effect", icon="📈")
+    st.page_link("pages/3_The_Executive_Order.py", label="Open The Executive Order", icon="📈")
+with land_col:
+    st.page_link("pages/4_Regional_Effects.py", label="Open Regional Effects", icon="📍")
 
 # ── What can be done? ──────────────────────────────────────
 st.header("What can be done to address these impacts?")

@@ -12,10 +12,12 @@ Holds
 
 Notes
 ─────
-DASHBOARD_STATUS_MAP and DASHBOARD_STATUS_PALETTE are defined here only.
-Once the upstream pipeline is updated to expose these categories on
-``status_group`` directly, this block can be removed and components can
-read ``status_group`` instead of ``dashboard_status``.
+``dashboard_status`` is the canonical status column for the app — five
+values: Proposed, Under Construction, Operational, Expanding, Inactive.
+It is derived from the raw ``status`` column via ``DASHBOARD_STATUS_MAP``
+in ``data_loader.py`` and is what Map Explorer and every status-aware
+visualisation reads. (The upstream ``status_group`` column now carries the
+same five values, but the app standardises on ``dashboard_status``.)
 ─────────────────────────────────────────────────────────────────────────────
 """
 import pandas as pd
@@ -46,6 +48,9 @@ DASHBOARD_STATUS_MAP = {
     "Unknown":                               "Inactive",
 }
 
+# Canonical five-value status palette (legacy flat-UI colours; the Altair
+# charts use the earthy STATUS_COLORS in viz.py instead). Order here is the
+# canonical display order for status-broken-out charts.
 DASHBOARD_STATUS_PALETTE = {
     "Proposed":           COLORS["proposed"],
     "Under Construction": COLORS["post_eo"],
@@ -55,6 +60,15 @@ DASHBOARD_STATUS_PALETTE = {
 }
 
 SUPERFUND_COLOR = COLORS["superfund"]
+
+# Maps a distance threshold (miles) to its ``near_sf_*`` flag column on the
+# data center GeoDataFrame.
+NEAR_SF_COL = {
+    0.5: "near_sf_0_5mi",
+    1:   "near_sf_1mi",
+    3:   "near_sf_3mi",
+    5:   "near_sf_5mi",
+}
 
 # ── EXECUTIVE ORDER ──────────────────────────────────────────
 EO_DATE = pd.Timestamp("2025-07-23")
